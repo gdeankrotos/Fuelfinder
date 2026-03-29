@@ -1,0 +1,276 @@
+openapi: "3.0.3"
+info:
+  title: FuelFinder UK API
+  description: |
+    Free, real-time UK fuel price data from the GOV.UK Fuel Finder scheme.
+
+    ## Authentication
+    - **Anonymous**: No auth needed. Rate limited to 60 req/min, 1000 req/day.
+    - **API Key**: Pass `X-API-Key` header for 300 req/min (free) or 1000 req/min (pro).
+
+    ## Data Source
+    Prices come from the official UK Government Fuel Finder API, updated within
+    30 minutes of any price change at the pump. We poll every 5 minutes.
+
+    ## Fuel Types
+    - **E10**: Standard unleaded petrol (up to 10% ethanol)
+    - **E5**: Premium unleaded petrol (up to 5% ethanol)
+    - **B7**: Standard diesel (up to 7% biodiesel)
+    - **SDV**: Super diesel variant (premium diesel)
+  version: "1.0.0"
+  contact:
+    name: FuelFinder UK
+    url: https://fuelfinder.uk
+servers:
+  - url: https://fuelfinder.uk/api/v1
+    description: Production
+  - url: http://localhost:3000/api/v1
+    description: Local development
+
+paths:
+  /stations/nearby:
+    get:
+      summary: Find nearby stations
+      description: Returns fuel stations near a location, sorted by price for the chosen fuel type.
+      tags: [Stations]
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema: { type: number, example: 51.5074 }
+          description: Latitude (-90 to 90)
+        - name: lng
+          in: query
+          required: true
+          schema: { type: number, example: -0.1278 }
+          description: Longitude (-180 to 180)
+        - name: radius
+          in: query
+          schema: { type: number, default: 5, maximum: 50 }
+          description: Search radius in miles
+        - name: fuel
+          in: query
+          schema: { type: string, enum: [E10, E5, B7, SDV], default: E10 }
+          description: Fuel type to sort by
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20, maximum: 100 }
+          description: Max results to return
+      responses:
+        "200":
+          description: List of nearby stations sorted by price
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NearbyResponse"
+        "400":
+          description: Invalid parameters
+        "429":
+          description: Rate limit exceeded
+
+  /stations/search:
+    get:
+      summary: Search by postcode
+      description: Geocodes a UK postcode and returns nearby stations sorted by price.
+      tags: [Stations]
+      parameters:
+        - name: postcode
+          in: query
+          required: true
+          schema: { type: string, example: "SW1A 1AA" }
+          description: UK postcode to search near
+        - name: fuel
+          in: query
+          schema: { type: string, enum: [E10, E5, B7, SDV], default: E10 }
+        - name: radius
+          in: query
+          schema: { type: number, default: 5, maximum: 50 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20, maximum: 100 }
+      responses:
+        "200":
+          description: Stations near the postcode
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NearbyResponse"
+        "400":
+          description: Invalid postcode
+
+  /stations/{id}:
+    get:
+      summary: Station details
+      description: Returns full station details including all current prices and 7-day price history.
+      tags: [Stations]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: Station ID
+      responses:
+        "200":
+          description: Station details with prices and history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StationDetailResponse"
+        "404":
+          description: Station not found
+
+  /prices/cheapest:
+    get:
+      summary: Cheapest fuel nearby
+      description: Returns the N cheapest stations for a fuel type near a location.
+      tags: [Prices]
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema: { type: number }
+        - name: lng
+          in: query
+          required: true
+          schema: { type: number }
+        - name: fuel
+          in: query
+          schema: { type: string, enum: [E10, E5, B7, SDV], default: E10 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 5, maximum: 50 }
+        - name: radius
+          in: query
+          schema: { type: number, default: 10, maximum: 50 }
+      responses:
+        "200":
+          description: Cheapest stations
+
+  /prices/history:
+    get:
+      summary: Price history
+      description: Returns price history for a station and fuel type over a number of days.
+      tags: [Prices]
+      parameters:
+        - name: station_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: fuel
+          in: query
+          schema: { type: string, enum: [E10, E5, B7, SDV], default: E10 }
+        - name: days
+          in: query
+          schema: { type: integer, default: 7, maximum: 90 }
+      responses:
+        "200":
+          description: Price history data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceHistoryResponse"
+
+  /bulk:
+    get:
+      summary: Bulk data download
+      description: |
+        Download all stations or prices in paginated form.
+        **Requires an API key** (pass via `X-API-Key` header).
+      tags: [Bulk]
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - name: type
+          in: query
+          required: true
+          schema: { type: string, enum: [stations, prices] }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: per_page
+          in: query
+          schema: { type: integer, default: 100, maximum: 500 }
+      responses:
+        "200":
+          description: Paginated bulk data
+        "401":
+          description: API key required
+        "403":
+          description: Invalid API key
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Optional API key for higher rate limits. Required for bulk endpoints.
+
+  schemas:
+    StationWithPrices:
+      type: object
+      properties:
+        id: { type: string }
+        brand: { type: string }
+        name: { type: string, nullable: true }
+        address: { type: string }
+        postcode: { type: string }
+        lat: { type: number }
+        lng: { type: number }
+        distance_miles: { type: number, nullable: true }
+        prices:
+          type: object
+          properties:
+            E10: { $ref: "#/components/schemas/FuelPrice" }
+            E5: { $ref: "#/components/schemas/FuelPrice" }
+            B7: { $ref: "#/components/schemas/FuelPrice" }
+            SDV: { $ref: "#/components/schemas/FuelPrice" }
+        opening_hours: { type: object, nullable: true }
+
+    FuelPrice:
+      type: object
+      nullable: true
+      properties:
+        ppl: { type: number, description: "Price in pence per litre" }
+        updated: { type: string, format: date-time }
+
+    NearbyResponse:
+      type: object
+      properties:
+        stations:
+          type: array
+          items: { $ref: "#/components/schemas/StationWithPrices" }
+        meta:
+          type: object
+          properties:
+            total: { type: integer }
+            returned: { type: integer }
+            radius_miles: { type: number }
+            fuel_sorted_by: { type: string }
+            cached_at: { type: string, format: date-time }
+
+    StationDetailResponse:
+      type: object
+      properties:
+        station: { $ref: "#/components/schemas/StationWithPrices" }
+        price_history:
+          type: object
+          additionalProperties:
+            type: array
+            items: { $ref: "#/components/schemas/PriceHistoryPoint" }
+
+    PriceHistoryResponse:
+      type: object
+      properties:
+        station_id: { type: string }
+        fuel_type: { type: string }
+        days: { type: integer }
+        history:
+          type: array
+          items: { $ref: "#/components/schemas/PriceHistoryPoint" }
+
+    PriceHistoryPoint:
+      type: object
+      properties:
+        price_ppl: { type: number }
+        recorded_at: { type: string, format: date-time }
